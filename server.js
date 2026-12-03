@@ -37,8 +37,27 @@ const HTML = `<!DOCTYPE html>
   .cdd-search:focus{border-color:#5b5}
   .cdd-list{overflow-y:auto;max-height:300px;padding:.25rem 0}
   .cdd-group{padding:.45rem .9rem .2rem;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#999;position:sticky;top:0;background:#fff}
+  .cdd-group.cdd-all{background:#f1fff1;color:#2e7d32}
+  .cdd-group .ms-toggle{display:inline-flex;align-items:center;gap:.25rem}
   .cdd-item{padding:.45rem .9rem;font-size:.95rem;cursor:pointer;color:#333}
   .cdd-item:hover{background:#f2f8f2}
+  .cdd-item.sel{background:#e8f5e9}
+  .cdd-item .cdd-check{display:inline-block;width:1.35em;text-align:center;flex:0 0 auto;color:transparent;font-weight:700}
+  .cdd-item.sel .cdd-check{color:#2e7d32}
+  .cdd-item.sel{color:#1b5e20;font-weight:600}
+  .cdd-group .ms-toggle{font-size:.78rem;cursor:pointer;text-transform:none;letter-spacing:0;user-select:none}
+  .cdd-group .ms-toggle:hover{color:#4a4}
+  .cdd-group .ms-toggle input{vertical-align:middle;margin-right:.25rem;accent-color:#4a4}
+  .multi-select-bar{display:flex;align-items:center;gap:.5rem;margin-top:.6rem;padding:.55rem .8rem;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;font-size:.88rem;color:#2e7d32}
+  .multi-select-bar.hidden{display:none}
+  .multi-select-bar .ms-count{font-weight:700}
+  .multi-select-bar .ms-actions{margin-left:auto;display:flex;gap:.4rem}
+  .multi-select-bar .ms-actions button{padding:.35rem .7rem;border:none;border-radius:6px;font-size:.8rem;font-weight:600;cursor:pointer;flex:0 0 auto;white-space:nowrap;background:#fdecea;color:#c62828}
+  .multi-select-bar .ms-actions button:hover{background:#f9d8d5}
+  .multi-select-bar .ms-btns{display:flex;gap:.5rem;align-items:center}
+  #multiSearchBtn{background:#2e7d32;color:#fff;padding:.75rem 1rem;font-size:.95rem;flex:0 0 auto;white-space:nowrap}
+  #multiSearchBtn:hover{background:#256428}
+  #multiSearchBtn:disabled{opacity:.6;cursor:wait}
   .btn-row{display:flex;gap:.75rem}
   button{flex:1;padding:.75rem;border:none;border-radius:8px;font-size:1rem;font-weight:600;cursor:pointer;transition:background .2s}
   #searchBtn{background:#4a4;color:#fff}
@@ -150,6 +169,11 @@ const HTML = `<!DOCTYPE html>
           <div class="cdd-list"></div>
         </div>
       </div>
+    </div>
+    <div class="multi-select-bar hidden" id="multiSelectBar">
+      <span id="msCount"></span>
+      <span class="ms-btns"><button id="multiSearchBtn" type="button">🔍 Zoek geselecteerd</button></span>
+      <span class="ms-actions"><button id="msClearBtn" type="button">Wis selectie</button></span>
     </div>
     <div class="lookup-bar" id="lookupBar" style="display:none"></div>
     <div class="btn-row">
@@ -355,8 +379,12 @@ class CustomDropdown {
     this.groups = groups;
     this.value = "";
     this.onChange = opts && opts.onChange || null;
+    this.onMultiChange = opts && opts.onMultiChange || null;
+    this.multiSelect = !!(opts && opts.multiSelect);
+    this.selected = new Set();
     this._filter = "";
     this._itemEls = [];
+    this._groupToggles = [];
     this._renderAll();
     this._bind();
     this.refresh();
@@ -364,26 +392,137 @@ class CustomDropdown {
   _renderAll() {
     this.list.innerHTML = "";
     this._itemEls = [];
+    this._groupToggles = [];
+    this._allCb = null;
+    // Every real name in this menu (skip the "✕ …" clear items) — used by the
+    // "selecteer alles" bar.
+    this._allItems = [];
+    this.groups.forEach(g => g.items.forEach(n => { if (n.indexOf("✕") !== 0) this._allItems.push(n); }));
     const frag = document.createDocumentFragment();
+    if (this.multiSelect) {
+      const h = document.createElement("div");
+      h.className = "cdd-group cdd-all";
+      const tg = document.createElement("label");
+      tg.className = "ms-toggle ms-all";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.addEventListener("click", e => e.stopPropagation());
+      cb.addEventListener("change", () => {
+        this._allItems.forEach(n => {
+          if (cb.checked) this.selected.add(n); else this.selected.delete(n);
+        });
+        this._syncSelectionUI();
+        this._notifyMulti();
+      });
+      tg.appendChild(cb);
+      tg.appendChild(document.createTextNode("Selecteer alles"));
+      tg.addEventListener("click", e => e.stopPropagation());
+      h.appendChild(tg);
+      frag.appendChild(h);
+      this._allCb = cb;
+    }
     this.groups.forEach(g => {
       if (g.label) {
         const h = document.createElement("div");
         h.className = "cdd-group";
-        h.textContent = g.label;
+        h.appendChild(document.createTextNode(g.label));
+        if (this.multiSelect) {
+          const tg = document.createElement("label");
+          tg.className = "ms-toggle";
+          tg.style.float = "right";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.addEventListener("click", e => e.stopPropagation());
+          cb.addEventListener("change", () => this._setGroup(cb.checked, g.items));
+          tg.appendChild(cb);
+          tg.appendChild(document.createTextNode("selecteer"));
+          tg.addEventListener("click", e => e.stopPropagation());
+          h.appendChild(tg);
+          this._groupToggles.push({ cb: cb, items: g.items, label: tg });
+        }
         frag.appendChild(h);
       }
       g.items.forEach(name => {
         const it = document.createElement("div");
         it.className = "cdd-item";
-        it.textContent = name;
         it.dataset.norm = normName(name);
         it.dataset.value = name;
-        it.addEventListener("click", () => this._select(name));
+        if (this.multiSelect && name.indexOf("✕") !== 0) {
+          const ck = document.createElement("span");
+          ck.className = "cdd-check";
+          ck.textContent = "✓";
+          it.appendChild(ck);
+        }
+        it.appendChild(document.createTextNode(name));
+        if (this.multiSelect) {
+          it.addEventListener("click", () => this._toggleSelect(name));
+        } else {
+          it.addEventListener("click", () => this._select(name));
+        }
         frag.appendChild(it);
         this._itemEls.push(it);
       });
     });
     this.list.appendChild(frag);
+  }
+  // Multi-select: clicking an item toggles it (menu stays open so you can
+  // keep picking). The last clicked name also becomes .value and fires
+  // "change", so the single-name "Zoek Alle" flow and the left menu's
+  // gallery letter filter keep working exactly as before. The
+  // "selecteer/deselecteer" label per group (and "Selecteer alles") is a
+  // bulk operation that only changes the multi-selection.
+  _toggleSelect(name) {
+    if (name.indexOf("✕") === 0) { this._reset(); return; }
+    if (this.selected.has(name)) this.selected.delete(name);
+    else this.selected.add(name);
+    this.value = name; // last clicked name = the single-name search target
+    this._syncSelectionUI();
+    this._notifyMulti();
+    this.root.dispatchEvent(new Event("change"));
+  }
+  _setGroup(check, items) {
+    items.forEach(n => {
+      if (n.indexOf("✕") === 0) return;
+      if (check) this.selected.add(n); else this.selected.delete(n);
+    });
+    this._syncSelectionUI();
+    this._notifyMulti();
+  }
+  _syncSelectionUI() {
+    this._itemEls.forEach(el => el.classList.toggle("sel", this.selected.has(el.dataset.value)));
+    this._groupToggles.forEach(t => {
+      const real = t.items.filter(n => n.indexOf("✕") !== 0);
+      const anySel = real.some(n => this.selected.has(n));
+      const allSel = real.length > 0 && real.every(n => this.selected.has(n));
+      t.cb.checked = allSel;
+      t.cb.indeterminate = anySel && !allSel;
+      const txt = t.label.childNodes[t.label.childNodes.length - 1];
+      if (txt) txt.nodeValue = allSel ? "deselecteer" : "selecteer";
+    });
+    if (this._allCb) {
+      const anySel = this._allItems.some(n => this.selected.has(n));
+      const allSel = this._allItems.length > 0 && this._allItems.every(n => this.selected.has(n));
+      this._allCb.checked = allSel;
+      this._allCb.indeterminate = anySel && !allSel;
+    }
+    let label;
+    if (this.selected.size === 0) label = this.placeholder;
+    else if (this.selected.size === 1) label = this.value || Array.from(this.selected)[0];
+    else label = this.selected.size + " namen geselecteerd";
+    this.labelEl.textContent = label;
+    this.labelEl.classList.toggle("placeholder", this.selected.size === 0);
+  }
+  getSelected() {
+    return Array.from(this.selected);
+  }
+  clearSelected() {
+    if (!this.selected.size) return;
+    this.selected.clear();
+    this._syncSelectionUI();
+    this._notifyMulti();
+  }
+  _notifyMulti() {
+    if (this.onMultiChange) this.onMultiChange(this.getSelected());
   }
   _select(name) {
     if (name.indexOf("✕") === 0) { this._reset(); return; } // clear item
@@ -396,6 +535,11 @@ class CustomDropdown {
   }
   _reset() {
     this.value = "";
+    if (this.multiSelect && this.selected.size) {
+      this.selected.clear();
+      this._syncSelectionUI();
+      this._notifyMulti();
+    }
     this.labelEl.textContent = this.placeholder;
     this.labelEl.classList.add("placeholder");
     this._close();
@@ -416,7 +560,7 @@ class CustomDropdown {
       const show = !q || el.dataset.norm.indexOf(q) !== -1;
       el.style.display = show ? "" : "none";
     });
-    this.list.querySelectorAll(".cdd-group").forEach(h => {
+    this.list.querySelectorAll(".cdd-group:not(.cdd-all)").forEach(h => {
       let n = h.nextElementSibling, any = false;
       while (n && !n.classList.contains("cdd-group")) {
         if (n.style.display !== "none") { any = true; break; }
@@ -451,13 +595,46 @@ document.addEventListener("click", e => {
   document.querySelectorAll(".cdd.open").forEach(el => { el.classList.remove("open"); const p = el.querySelector(".cdd-panel"); if (p) p.hidden = true; });
 });
 
+// --- Multi-select (search many names from the menus in one batch) ---
+// Both menus let you tick names (per item, per group, or "Selecteer alles").
+// The union of the two menus' selections is searched by the "Zoek
+// geselecteerd" button — one big batch, variations per name.
+let multiSelected = [];
+const multiSelectBar = document.getElementById("multiSelectBar");
+const msCount = document.getElementById("msCount");
+const multiSearchBtn = document.getElementById("multiSearchBtn");
+function updateMultiBar() {
+  const n = multiSelected.length;
+  multiSelectBar.classList.toggle("hidden", n === 0);
+  if (n > 0) {
+    msCount.textContent = n + " naam" + (n > 1 ? "en" : "") + " geselecteerd — klik " +
+      "“Zoek geselecteerd” voor één grote zoekactie";
+  }
+}
+function onMenuMultiChange() {
+  // Union of both menus, in menu order, deduped.
+  const seen = new Set();
+  const out = [];
+  for (const n of letterDropdown.getSelected().concat(popularDropdown.getSelected())) {
+    const key = normName(n);
+    if (!seen.has(key)) { seen.add(key); out.push(n); }
+  }
+  multiSelected = out;
+  updateMultiBar();
+}
+
 const letterDropdown = new CustomDropdown(document.getElementById("letterFilter"), "Alle letters",
   Object.keys(dutchNames).map(letter => ({
     label: letter + " (" + dutchNames[letter].length + ")",
     items: ["✕ Wis keuze"].concat(dutchNames[letter])
-  })), { onChange: null });
+  })), { multiSelect: true, onMultiChange: onMenuMultiChange });
 const popularDropdown = new CustomDropdown(document.getElementById("popularFilter"), "Populaire namen (top 500)",
-  [{ label: "", items: popularNames }], { onChange: null });
+  [{ label: "", items: popularNames }], { multiSelect: true, onMultiChange: onMenuMultiChange });
+document.getElementById("msClearBtn").addEventListener("click", () => {
+  letterDropdown.clearSelected();
+  popularDropdown.clearSelected();
+  onMenuMultiChange();
+});
 
 // Color dropdown items for names already searched or uitgenodigd.
 // Guarded: may be called from saveCurrentGallery() during init, before the menus exist.
@@ -729,38 +906,24 @@ function renderSearchBtnState() {
   }
 }
 
-searchBtn.addEventListener("click", async () => {
-  if (searching || (ipLimited() && !d_torEnabled)) return;
-  const namesInput = document.getElementById("names").value.trim();
-  const selectedName = letterDropdown.value;
-  const selectedPopular = popularDropdown.value;
-  const yearsOnly = document.getElementById("yearOnly").checked;
-  let list, baseNames;
-  if (selectedPopular && popularNames.includes(selectedPopular)) {
-    list = generateVariations(selectedPopular, yearsOnly);
-    baseNames = [selectedPopular];
-  } else if (selectedName && Object.values(dutchNames).flat().includes(selectedName)) {
-    list = generateVariations(selectedName, yearsOnly);
-    baseNames = [selectedName];
-  } else if (namesInput) {
-    const pastedNames = namesInput.split("\\n").map(s => s.trim()).filter(Boolean);
-    baseNames = pastedNames;
-    if (yearsOnly) {
-      // Expand each pasted base name with the years-only pattern (union, deduped).
-      const seen = new Set();
-      list = [];
-      for (const n of pastedNames) {
-        for (const v of generateVariations(n, true)) {
-          if (!seen.has(v)) { seen.add(v); list.push(v); }
-        }
+// One big batch search. baseNames are the names to search; yearsOnly
+// controls whether each name is expanded into year variations (1971-1981) or
+// searched verbatim. Shared by the "Zoek Alle" button and the multi-select
+// "Zoek geselecteerd" button.
+async function runSearchBatch(baseNames, yearsOnly) {
+  let list;
+  if (yearsOnly) {
+    // Expand each base name with the years-only pattern (union, deduped).
+    const seen = new Set();
+    list = [];
+    for (const n of baseNames) {
+      for (const v of generateVariations(n, true)) {
+        if (!seen.has(v)) { seen.add(v); list.push(v); }
       }
-    } else {
-      // Pasted names are searched verbatim unless the years-only mode is on.
-      list = pastedNames;
     }
   } else {
-    showToast("Selecteer een naam of plak namen hierboven");
-    return;
+    // Names are searched verbatim (single menu pick or pasted names).
+    list = baseNames.slice();
   }
   // Resume-friendly: skip names already searched in a previous run (e.g. after
   // the batch was interrupted by the API limit). Only names ALREADY in the set
@@ -778,6 +941,7 @@ searchBtn.addEventListener("click", async () => {
   }
   searching = true;
   searchBtn.disabled = true;
+  multiSearchBtn.disabled = true;
   searchBtn.textContent = "Zoek " + todo.length + " namen…";
   lastApiError = null;
   const banner = document.getElementById("searchBanner");
@@ -791,6 +955,7 @@ searchBtn.addEventListener("click", async () => {
       apiErrors++;
       renderGallery();
       searching = false;
+      multiSearchBtn.disabled = false;
       await refreshAccounts(); // pick up the fresh IP-limit data
       renderSearchBtnState();
       banner.style.display = "flex";
@@ -810,6 +975,7 @@ searchBtn.addEventListener("click", async () => {
   }
   renderGallery();
   searching = false;
+  multiSearchBtn.disabled = false;
   renderSearchBtnState(); // re-enable (or keep blocked) based on the active account
   // Show persistent banner — stays until next search
   banner.style.display = "flex";
@@ -825,6 +991,42 @@ searchBtn.addEventListener("click", async () => {
       (tooOld ? '<span class="stat">' + tooOld + ' te oud</span>' : '') +
       (notFound ? '<span class="stat">' + notFound + ' niet gevonden</span>' : '');
   }
+}
+
+// "Zoek geselecteerd" — search every name ticked in the two menus as ONE
+// batch. The "Alleen jaartallen" checkbox applies here just like on the
+// other button.
+multiSearchBtn.addEventListener("click", async () => {
+  if (searching || (ipLimited() && !d_torEnabled)) return;
+  const selected = multiSelected.slice();
+  if (selected.length === 0) { showToast("Selecteer eerst namen in de menus hierboven"); return; }
+  await runSearchBatch(selected, document.getElementById("yearOnly").checked);
+});
+
+// "Zoek Alle" — one name from a menu (the last clicked name) or the names
+// pasted in the textarea; if nothing is typed but names are ticked in the
+// menus, searches the whole selection. Use "Zoek geselecteerd" for the
+// explicit multi-select batch.
+searchBtn.addEventListener("click", async () => {
+  if (searching || (ipLimited() && !d_torEnabled)) return;
+  const namesInput = document.getElementById("names").value.trim();
+  const selectedName = letterDropdown.value;
+  const selectedPopular = popularDropdown.value;
+  const yearsOnly = document.getElementById("yearOnly").checked;
+  let baseNames;
+  if (selectedPopular && popularNames.includes(selectedPopular)) {
+    baseNames = [selectedPopular];
+  } else if (selectedName && Object.values(dutchNames).flat().includes(selectedName)) {
+    baseNames = [selectedName];
+  } else if (namesInput) {
+    baseNames = namesInput.split("\\n").map(s => s.trim()).filter(Boolean);
+  } else if (multiSelected.length > 0) {
+    baseNames = multiSelected.slice();
+  } else {
+    showToast("Selecteer een naam of plak namen hierboven");
+    return;
+  }
+  await runSearchBatch(baseNames, yearsOnly);
 });
 
 letterDropdown.root.addEventListener("change", renderGallery);

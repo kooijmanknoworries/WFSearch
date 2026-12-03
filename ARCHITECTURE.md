@@ -239,7 +239,9 @@ Dark, single-page, Dutch-language UI. State is **entirely in the browser's
 | `wf_hide_avatars` | `"1"`/`"0"` — one-click "Verberg foto's" toggle to hide all gallery photos |
 
 Features: name search with auto-variation batching, Dutch-names dropdown (A–Z),
-popular-names dropdown (top-500 CBS), galleries (create/save/load/delete),
+popular-names dropdown (top-500 CBS), **multi-select batch search** (tick names
+per item / per group / "Selecteer alles" in either menu, then "Zoek
+geselecteerd" runs them all as one batch), galleries (create/save/load/delete),
 invite marking, **account-age filter** (max years/days to hide old accounts),
 a **hide-photos toggle** (replaces avatars with an initials placeholder),
 result-stats banner (persists until next search), red API-error banner, an
@@ -247,6 +249,16 @@ optional 1971–1981 years-only variation mode (checkbox; dropdown + pasted
 names), and a live rate-limit countdown on the search button (stays available while limited if
 Tor is on, labelled "via Tor"). The frontend polls `/api/accounts` every 30 s and
 ticks the countdowns every 1 s.
+
+Both name menus are `CustomDropdown`s with `multiSelect: true`. A direct item
+click toggles membership in the dropdown's `selected` Set **and** sets `.value`
+to the clicked name (plus fires `change`), so the single-name "Zoek Alle" flow
+and the left menu's gallery letter-filter behave exactly as before. Per-group
+and the "Selecteer alles" header checkboxes are bulk operations that only touch
+the `selected` Set. The union of both menus' selections feeds `multiSelected`
+and the green "Zoek geselecteerd" bar; both buttons run the shared
+`runSearchBatch(baseNames, yearsOnly)` engine (the old inline handler was
+extracted into it, unchanged in behaviour).
 
 > **When you add a frontend feature**, update both this list *and* the README
 > feature bullet list so the docs stay in sync with the inlined UI.

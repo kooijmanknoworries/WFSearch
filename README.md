@@ -16,6 +16,7 @@ met een **Tor-fallback** die doorkomt wanneer een account rate-limited is.
 - **Jaartallen-modus** — Optioneel (checkbox): zoek alleen varianten met jaartal 1971–1981 of 71–81 (bijv. `anne_1981`, `kim 71`); toepast op dropdown-keuze én geplakte namen
 - **Dutch names dropdown** — A-Z filter met veelvoorkomende Nederlandse voornamen
 - **Populaire namen dropdown** — Top 500 meest voorkomende Nederlandse meisjesnamen (CBS data)
+- **Meervoudige naamselectie (batch-search)** — Selecteer meerdere namen in de menus met vinkjes (per naam, per groep of "Selecteer alles") en zoek ze allemaal in één grote zoekactie met de knop "Zoek geselecteerd"
 - **Galerijbeheer** — Bewaar, laad en verwijder galerijen (localStorage)
 - **Invite-markering** — Markeer profielen als "uitgenodigd" (blijft behouden over sessies heen)
 - **Account leeftijd filter** — Stel maximaal aantal jaren/dagen in om oudere accounts te filteren
