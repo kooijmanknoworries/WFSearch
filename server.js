@@ -103,7 +103,10 @@ const HTML = `<!DOCTYPE html>
   .search-banner{margin-top:1rem;padding:.75rem 1rem;border-radius:8px;font-size:.85rem;display:flex;gap:1rem;flex-wrap:wrap;align-items:center}
   .search-banner.ok{background:#e8f5e9;color:#2e7d32;border:1px solid #a5d6a7}
   .search-banner.err{background:#ffebee;color:#c62828;border:1px solid #ef9a9a}
+  .search-banner.wait{background:#fff3e0;color:#e65100;border:1px solid #ffcc80}
   .search-banner .stat{font-weight:600}
+  .search-banner .abort-pause{margin-left:auto;font-size:.8rem;font-weight:700;padding:.35rem .75rem;border-radius:6px;border:1px solid #e65100;background:#fff;color:#e65100;cursor:pointer}
+  .search-banner .abort-pause:hover{background:#fbe9e7}
   .age-filter{display:flex;gap:.5rem;align-items:center;margin-top:.75rem;padding:.6rem .75rem;background:#fff8e1;border:1px solid #ffe082;border-radius:8px;flex-wrap:wrap}
   .age-filter label{font-size:.8rem;font-weight:600;color:#5d4037}
   .age-filter input{width:60px;padding:.3rem .4rem;border:1px solid #ddd;border-radius:4px;font-size:.8rem;text-align:center}
@@ -875,6 +878,10 @@ let searching = false;       // true while a search batch is running
 let d_ipLimitedUntil = 0;    // shared IP limit (epoch ms, 0 = free)
 let d_torEnabled = false;    // server has the Tor fallback available
 let accountPollTimer = null; // extra-fast poll while the limit is active
+let abortBatch = false;      // set by the "Stoppen" button while a batch is paused
+let apiBackoffMs = 30 * 1000;  // initial pause when the API is exhausted via Tor
+const MAX_API_BACKOFF_MS = 5 * 60 * 1000;
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function ipLimited() { return d_ipLimitedUntil > Date.now(); }
 function renderSearchBtnState() {
   if (searching) return; // don't touch the button while a batch is running
@@ -904,6 +911,39 @@ function renderSearchBtnState() {
     clearInterval(accountPollTimer);
     accountPollTimer = null;
   }
+}
+
+// Pause the batch (not stop it) while the API is unavailable — i.e. the
+// shared WordFeud limit window is active, or Tor is exhausted past it. We
+// watch the live countdown and poll /api/accounts; the server's background
+// probe clears ipLimitedUntil the moment a probe gets through, and the next
+// /search then goes direct again. minRetryAt (epoch ms, 0 = as soon as the
+// window clears) is the earliest we'll retry — a growing backoff floor is
+// only used when we got blocked again immediately (the block outlived the
+// window). Returns false if the user pressed "Stoppen" while waiting.
+async function pauseUntilApiAvailable(minRetryAt) {
+  const banner = document.getElementById("searchBanner");
+  const paint = () => {
+    const now = Date.now();
+    const target = Math.max(d_ipLimitedUntil, minRetryAt);
+    const s = Math.max(0, Math.ceil((target - now) / 1000));
+    const why = d_ipLimitedUntil > now ? "API-limiet actief (IP)" : "Tor geblokkeerd";
+    banner.style.display = "flex";
+    banner.className = "search-banner wait";
+    banner.innerHTML = '<span class="stat" style="color:#e65100">⏳ ' + why +
+      ' — pauze, hervat over ' + (Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")) +
+      '</span><button class="abort-pause" id="abortPauseBtn">✕ Stoppen</button>';
+    document.getElementById("abortPauseBtn").onclick = () => { abortBatch = true; };
+  };
+  let tick = 0;
+  while (!abortBatch) {
+    const now = Date.now();
+    if (d_ipLimitedUntil <= now && now >= minRetryAt) break; // API usable again
+    paint();
+    await sleep(1000);
+    if (++tick % 3 === 0) await refreshAccounts(); // pick up the cleared limit
+  }
+  return !abortBatch;
 }
 
 // One big batch search. baseNames are the names to search; yearsOnly
@@ -940,6 +980,7 @@ async function runSearchBatch(baseNames, yearsOnly) {
     return;
   }
   searching = true;
+  abortBatch = false;
   searchBtn.disabled = true;
   multiSearchBtn.disabled = true;
   searchBtn.textContent = "Zoek " + todo.length + " namen…";
@@ -948,10 +989,24 @@ async function runSearchBatch(baseNames, yearsOnly) {
   banner.style.display = "none";
   let found = 0, tooOld = 0, notFound = 0, apiErrors = 0;
   for (const name of todo) {
-    const result = await searchUser(name);
+    let result = await searchUser(name);
+    // Even the Tor fallback can be exhausted (the exit is WAF-blocked and
+    // every account via Tor is limited). Don't stop the batch: pause until
+    // the API is available again, then retry this same name. The first block
+    // waits just the limit window (a real limit clears on its own); if the
+    // retry is ALSO blocked — the block outlived the window — a growing
+    // backoff floor kicks in so we never hammer WordFeud in a tight loop.
+    let retryAt = 0;
+    while (result === -3 && !abortBatch) {
+      const resumed = await pauseUntilApiAvailable(retryAt);
+      if (!resumed) break; // user pressed "Stoppen"
+      result = await searchUser(name);
+      if (result === -3) retryAt = Date.now() + Math.min(MAX_API_BACKOFF_MS, apiBackoffMs);
+      apiBackoffMs = Math.min(MAX_API_BACKOFF_MS, apiBackoffMs * 2);
+    }
     if (result === -3) {
-      // The Tor fallback couldn't get through either — stop the batch. The
-      // remaining names stay skipped, so clicking the button again resumes.
+      // Aborted via "Stoppen" while paused. The found names are kept and the
+      // rest stay skipped, so clicking the button again resumes the batch.
       apiErrors++;
       renderGallery();
       searching = false;
@@ -962,10 +1017,13 @@ async function runSearchBatch(baseNames, yearsOnly) {
       banner.className = "search-banner err";
       banner.innerHTML = '<span class="stat">' + found + ' gevonden</span>' +
         (notFound ? '<span class="stat">' + notFound + ' niet gevonden</span>' : '') +
-        '<span class="stat" style="color:#b71c1c">⚠ ' + (lastApiError || "WordFeud API-limiet bereikt") +
-        (d_torEnabled ? ' — ook via Tor geen doorkomst, probeer het straks opnieuw' : ' — geldt voor alle accounts') + '</span>';
+        '<span class="stat" style="color:#b71c1c">⚠ ' + (lastApiError || "WordFeud API-limiet") +
+        ' — batch gestopt (klik opnieuw om te hervatten)</span>';
       return;
     }
+    // Resumed (or never blocked): reset the backoff and hide the wait banner.
+    apiBackoffMs = 30 * 1000;
+    banner.style.display = "none";
     if (result === 1) { found++; renderGallery(); }
     else if (result === -1) tooOld++;
     else if (result === -2) apiErrors++;

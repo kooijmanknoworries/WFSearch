@@ -23,6 +23,7 @@ met een **Tor-fallback** die doorkomt wanneer een account rate-limited is.
 - **Foto's verbergen** — Eén-klikknop om alle galerijfoto's te verbergen (blijft onthouden)
 - **Meerdere accounts** — Voeg WordFeud-accounts toe en wissel van "preferred" account
 - **Rate-limit + Tor-fallback** — Detecteert `limit_exceed` en zoekt automatisch via een lokale Tor-circuit + account-rotatie; live afteller in de UI
+- **Batch pauzeert bij API-limiet (stopt niet)** — Wordt de API bij een grote zoekactie geblokkeerd (ook via Tor), dan pauzeert de batch met een live afteller en hervat automatisch zodra de limiet weer vrij is (toenemende wachttijd bij herhaalde blokkades). "✕ Stoppen" stopt de pauze; klikken hervat vanaf dezelfde naam
 - **Zoekresultaten banner** — Toont statistieken en blijft zichtbaar tot de volgende zoekopdracht
 - **API error weergave** — Rode banner bij API fouten
 
@@ -60,6 +61,7 @@ terugkomt. Zie `ARCHITECTURE.md` §8 voor URL's en details.
 
 ```bash
 node tests/e2e_tor_speedup.js   # Tor-pad e2e, geen echte Tor nodig
+node tests/e2e_pause_resume.js  # Batch-pauze/hervat e2e, geen echte WordFeud nodig
 ```
 
 ## Bestandsstructuur
